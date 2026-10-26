@@ -34,6 +34,16 @@ The leading `.\` is for PowerShell, which does not run anything from the
 current directory without being told where it is. In `cmd` plain `run.bat`
 works too.
 
+A desktop shortcut, once the virtualenv exists:
+
+    .\packaging\make_windows_shortcut.ps1
+
+That puts "Spray Stage" on the Desktop. It runs the code where it sits, so a
+`git pull` takes effect the next time you double-click — which a packaged
+.exe would not, since it freezes whatever the code was on the day it was
+built. It launches without a console window; if the GUI ever fails to appear,
+run `.\run.bat` instead, which keeps its console and shows the traceback.
+
 Nothing else differs. Python 3.11+ from python.org (the installer brings the
 Tkinter the GUI needs), the board appears as `COMn` instead of
 `/dev/cu.usbmodem101`, and the port chooser finds it by USB vendor ID, which

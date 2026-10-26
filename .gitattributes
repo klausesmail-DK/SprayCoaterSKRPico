@@ -2,3 +2,4 @@
 # LF line endings, and git would otherwise normalise them on checkout.
 *.bat text eol=crlf
 *.sh  text eol=lf
+*.ps1 text eol=crlf
