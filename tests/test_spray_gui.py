@@ -21,6 +21,7 @@ from spray_stage.spray_gui import (
     KINDS,
     MAX_GRADIENT_SEGMENTS,
     PAD_DEAD,
+    PAD_KEYS,
     PAD_RADII,
     SCRIPT_SNIPPETS,
     Envelope,
@@ -28,6 +29,7 @@ from spray_stage.spray_gui import (
     _next_needs_stillness,
     estimate_seconds,
     expand_script,
+    pad_blocked,
     move_timeouts,
     format_duration,
     gradient_count,
@@ -1206,3 +1208,56 @@ def test_a_lost_port_raises_something_oserror_shaped():
     # And the builtin, which _transact raises, is an OSError too - so one
     # clause covers both.
     assert issubclass(TimeoutError, OSError)
+
+
+# --- the USB numpad --------------------------------------------------------
+
+
+def test_only_numpad_keys_are_bound():
+    # Tk gives the numpad its own keysyms. Binding anything else would mean
+    # the main keyboard's number row could start a run, which is exactly what
+    # the operator does not want while typing a feed into a recipe field.
+    assert all(k.startswith("KP_") for k in PAD_KEYS), PAD_KEYS
+
+
+def test_both_numlock_spellings_are_bound_and_agree():
+    # NumLock decides whether a key sends KP_1 or KP_End, the state is shared
+    # with the main keyboard on Windows, and it drifts on its own. A key bound
+    # in only one state is a keypad that works until someone presses NumLock.
+    for on, off in (("KP_0", "KP_Insert"), ("KP_7", "KP_Home"),
+                    ("KP_8", "KP_Up"), ("KP_2", "KP_Down"),
+                    ("KP_4", "KP_Left"), ("KP_6", "KP_Right"),
+                    ("KP_Decimal", "KP_Delete")):
+        assert on in PAD_KEYS and off in PAD_KEYS, (on, off)
+        assert PAD_KEYS[on] == PAD_KEYS[off], (on, off)
+
+
+def test_the_two_run_keys_are_different_keys():
+    runs = [k for k, a in PAD_KEYS.items() if a in ("run", "ctrl_run")]
+    assert len(runs) == 2 and len(set(runs)) == 2
+    assert PAD_KEYS["KP_Enter"] == "run"
+    assert PAD_KEYS["KP_Multiply"] == "ctrl_run"
+
+
+def test_backspace_is_left_alone():
+    # This pad has a real BackSpace where a numpad usually has the top of the
+    # tall +, and it is used for editing the recipe fields.
+    assert "BackSpace" not in PAD_KEYS
+    assert not any("BackSpace" in k for k in PAD_KEYS)
+
+
+def test_every_jog_action_names_an_axis_and_a_direction():
+    # _pad_do reads the axis and sign straight out of these strings, so a
+    # rename that looks harmless would silently stop the arrows working.
+    jogs = [a for a in PAD_KEYS.values() if a.startswith("jog_")]
+    assert len(jogs) == 8                       # four directions, two each
+    for a in jogs:
+        assert a[4] in ("X", "Y") and a[5] in ("+", "-"), a
+    assert set(jogs) == {"jog_X+", "jog_X-", "jog_Y+", "jog_Y-"}
+
+
+def test_typing_into_a_field_is_not_a_jog():
+    for cls in ("Entry", "TEntry", "Text", "TCombobox", "Spinbox"):
+        assert pad_blocked(cls), cls
+    for cls in ("Canvas", "TFrame", "Treeview", "TButton", "Toplevel"):
+        assert not pad_blocked(cls), cls

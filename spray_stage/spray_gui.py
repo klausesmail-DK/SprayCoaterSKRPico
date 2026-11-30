@@ -78,6 +78,50 @@ GRADIENT_MODE_BY_LABEL = {label: key for key, label in GRADIENT_MODES.items()}
 LINK_FAILS_BEFORE_LOST = 3
 LINK_RETRY_S = 3.0
 
+# The USB numpad, for running the machine with your eyes on the slide rather
+# than on the screen.
+#
+# Tk gives the numpad its own keysyms - KP_1, KP_Enter - separate from the
+# main keyboard's number row, so nothing here can be fired by the digits
+# someone types into a recipe field; only the pad sends these.
+#
+# Every key that has one appears twice, because NumLock decides what it
+# sends: on, the key is KP_1; off, the same key is KP_End. On Windows that
+# state is shared with the main keyboard and drifts without anyone touching
+# it, which is how a keypad comes to work one day and not the next. Binding
+# both spellings makes the pad behave the same either way.
+#
+# RUN and Ctrl RUN both start motion and both cost a slide, so they sit at
+# opposite ends of the pad. The distance between the keys is the only thing
+# that stops a wrong press, and it does more than a dialog would.
+PAD_KEYS: dict[str, str] = {
+    "KP_Enter": "run",
+    "KP_Multiply": "ctrl_run",
+    "KP_0": "stop", "KP_Insert": "stop",
+    "KP_7": "home", "KP_Home": "home",
+    "KP_8": "jog_Y+", "KP_Up": "jog_Y+",
+    "KP_2": "jog_Y-", "KP_Down": "jog_Y-",
+    "KP_4": "jog_X-", "KP_Left": "jog_X-",
+    "KP_6": "jog_X+", "KP_Right": "jog_X+",
+    "KP_Add": "step_up",
+    "KP_Subtract": "step_down",
+    "KP_Decimal": "cup", "KP_Delete": "cup",
+}
+
+PAD_HELP = ("keypad:  Enter RUN  ·  * Ctrl RUN  ·  0 STOP  ·  7 HOME  ·  "
+            "arrows jog  ·  +/- step  ·  . cup")
+
+# Which widgets swallow a pad key instead of acting on it. With NumLock on
+# the pad sends digits, so a 2 typed into Start X would otherwise land in the
+# field AND jog the machine. The wheel handler takes the same precaution for
+# whatever sits under the pointer.
+PAD_TYPING = ("Entry", "TEntry", "Text", "TCombobox", "Spinbox", "TSpinbox")
+
+
+def pad_blocked(widget_class: str) -> bool:
+    """Is focus somewhere that a pad key should be left alone in?"""
+    return widget_class in PAD_TYPING
+
 FEED_HOLD = 0x21  # '!'
 SOFT_RESET = 0x18  # Ctrl-X
 
@@ -826,6 +870,10 @@ class SprayApp(tk.Tk):
         self._poller: threading.Thread | None = None
         self._jogging = False  # a hold-mode jog is in flight
         self._link_lost = False  # USB dropped while idle; the poller is retrying
+        # Which jog ring the keypad's arrows use; + and - walk through them,
+        # so the pad and the on-screen pad share one set of step sizes rather
+        # than growing a second one that drifts out of step.
+        self._pad_ring = 2
         self.recipe_path: Path | None = None  # file behind Save (vs Save as…)
         self.scripts: dict[str, str] = {}  # named scripts saved with the recipe
         self.ctrl_lines: list[SprayLine] = []  # the control script, run by Ctrl RUN
@@ -842,10 +890,97 @@ class SprayApp(tk.Tk):
         self._fit_to_screen()
         self._load_settings()
         self._refresh_buttons()
+        self._emit("log", PAD_HELP)
         self._pump_id: str | None = self.after(80, self._pump)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ---------------------------------------------------------------- UI
+
+    # ---------------------------------------------------------------- keypad
+
+    def _on_pad_key(self, event: tk.Event) -> str | None:
+        """A key from the USB numpad.
+
+        Bound with bind_all, so it arrives wherever focus happens to be -
+        hence the check. Returning "break" stops the key reaching anything
+        else, which matters on the rare press that lands while a field has
+        focus but is not itself a typing widget.
+        """
+        action = PAD_KEYS.get(event.keysym)
+        if action is None:
+            return None
+        focus = None
+        with suppress(Exception):      # focus_get() raises if it has gone
+            focus = self.focus_get()
+        if focus is not None and pad_blocked(focus.winfo_class()):
+            return None
+        self._pad_do(action)
+        return "break"
+
+    def _pad_refusal(self, action: str) -> str | None:
+        """Why this key will do nothing, in words, or None if it will work.
+
+        The buttons grey themselves out, which explains enough while you are
+        looking at them. The keypad exists so you do not have to, and a key
+        that quietly does nothing reads as broken hardware - the next thing
+        tried is pressing it harder.
+        """
+        if self.ctrl is None or not self.ctrl.is_open:
+            return "not connected"
+        if action == "stop":
+            return None if self._busy() else "nothing is running"
+        if self._busy():
+            return "a run is already going"
+        if action == "home":
+            return None
+        if not self.homed:
+            return "not homed - press 7 first"
+        if action == "run" and not self.lines:
+            return "no recipe loaded"
+        if action == "ctrl_run" and not self.ctrl_lines:
+            return "no control script loaded"
+        if action.startswith("jog_") and self.pos is None:
+            return "no position yet - wait for the readout"
+        return None
+
+    def _pad_do(self, action: str) -> None:
+        if action in ("step_up", "step_down"):
+            self._pad_step(1 if action == "step_up" else -1)
+            return
+        why = self._pad_refusal(action)
+        if why is not None:
+            self._emit("log", f"! keypad: {action} ignored - {why}")
+            return
+        if action == "run":
+            self._run()
+        elif action == "ctrl_run":
+            self._ctrl_run()
+        elif action == "stop":
+            self._stop()
+        elif action == "home":
+            self._home()
+        elif action == "cup":
+            self._goto_cup()
+        elif action.startswith("jog_"):
+            vals = self._ring_values(self._pad_ring)
+            if vals is None:
+                return
+            speed, step = vals
+            self._jog(action[4], 1 if action[5] == "+" else -1,
+                      feed=speed, step=step)
+
+    def _pad_step(self, delta: int) -> None:
+        """+ and - walk the keypad through the jog pad's own rings, so the
+        two share one set of step sizes instead of drifting apart."""
+        new = max(1, min(len(PAD_RADII), self._pad_ring + delta))
+        if new == self._pad_ring:
+            edge = "largest" if delta > 0 else "smallest"
+            self._emit("log", f"keypad: already at the {edge} jog step")
+            return
+        self._pad_ring = new
+        vals = self._ring_values(new)
+        if vals is not None:
+            self._emit("log", f"keypad: jog step {vals[1]:g} mm at F{vals[0]:g}")
 
     def _on_wheel(self, event: tk.Event) -> None:
         """Scroll the page, unless the pointer is over something that scrolls
@@ -942,6 +1077,8 @@ class SprayApp(tk.Tk):
         self.bind_all("<MouseWheel>", self._on_wheel)
         self.bind_all("<Command-s>", self._save)
         self.bind_all("<Control-s>", self._save)
+        for key in PAD_KEYS:
+            self.bind_all(f"<KeyPress-{key}>", self._on_pad_key)
         self._body = body
 
         # Connection and Home are short and this app is tall, so they share a
@@ -968,7 +1105,7 @@ class SprayApp(tk.Tk):
 
         home = ttk.LabelFrame(top, text="2. Home")
         home.pack(side="left", fill="x", expand=True, padx=(4, 0))
-        self.btn_home = ttk.Button(home, text="HOME  ($H)", command=self._home)
+        self.btn_home = ttk.Button(home, text="HOME  ($H)   [7]", command=self._home)
         self.btn_home.pack(side="left", padx=6, pady=6)
         self.lbl_homed = ttk.Label(home, text="NOT HOMED", foreground=BAD_FG)
         self.lbl_homed.pack(side="left", padx=10)
@@ -1173,9 +1310,9 @@ class SprayApp(tk.Tk):
 
         btn_row = ttk.Frame(run)
         btn_row.pack(fill="x", padx=4, pady=(2, 4))
-        self.btn_run = ttk.Button(btn_row, text="RUN", command=self._run)
+        self.btn_run = ttk.Button(btn_row, text="RUN   [Enter]", command=self._run)
         self.btn_run.pack(side="left", padx=4)
-        self.btn_stop = ttk.Button(btn_row, text="STOP", command=self._stop)
+        self.btn_stop = ttk.Button(btn_row, text="STOP   [0]", command=self._stop)
         self.btn_stop.pack(side="left", padx=4)
         self.lbl_state = ttk.Label(btn_row, text="idle")
         self.lbl_state.pack(side="left", padx=12)
@@ -1186,7 +1323,7 @@ class SprayApp(tk.Tk):
         # disturbing whatever is loaded in section 5.
         ctrl_row = ttk.Frame(run)
         ctrl_row.pack(fill="x", padx=4, pady=(0, 4))
-        self.btn_ctrl_run = ttk.Button(ctrl_row, text="Ctrl RUN", command=self._ctrl_run)
+        self.btn_ctrl_run = ttk.Button(ctrl_row, text="Ctrl RUN   [*]", command=self._ctrl_run)
         self.btn_ctrl_run.pack(side="left", padx=(2, 6))
         self.btn_ctrl_save = ttk.Button(ctrl_row, text="Save", width=6, command=self._ctrl_save)
         self.btn_ctrl_save.pack(side="left", padx=2)
@@ -1375,7 +1512,7 @@ class SprayApp(tk.Tk):
             cup, text="Set from current position", command=self._capture_cup
         )
         self.btn_cup_set.pack(side="left", padx=10)
-        self.btn_cup_go = ttk.Button(cup, text="GO TO CUP", command=self._goto_cup)
+        self.btn_cup_go = ttk.Button(cup, text="GO TO CUP   [.]", command=self._goto_cup)
         self.btn_cup_go.pack(side="left", padx=4)
         ttk.Button(cup, text="Save cup position", command=self._save_cup).pack(side="left", padx=10)
 

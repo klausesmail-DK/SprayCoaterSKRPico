@@ -50,6 +50,34 @@ Tkinter the GUI needs), the board appears as `COMn` instead of
 is the one marking every platform agrees on. Add a port to any board command
 to skip the search: `... board push COM5`.
 
+## Keypad
+
+A plain USB numpad runs the machine while you are looking at the slide rather
+than at the screen. Nothing to install: plug it in.
+
+| key | does |
+| --- | --- |
+| `Enter` | RUN |
+| `*` | Ctrl RUN |
+| `0` | STOP |
+| `7` | HOME |
+| `8 2 4 6` | jog Y+ Y− X− X+ |
+| `+` `−` | bigger / smaller jog step |
+| `.` | go to cup |
+
+RUN and Ctrl RUN sit at opposite ends of the pad on purpose. Both start
+motion and both cost a slide, so the distance between the keys is what stops
+a wrong press — it does more than a confirmation dialog would.
+
+Two things worth knowing. The keys reach the program only while its window
+has focus, so a press that lands in a browser goes to the browser; **STOP is
+on the pad as a convenience and is not a safety device** — that is a switch in
+the motor supply. And a key that would do nothing says why in the log, rather
+than leaving you pressing it harder.
+
+`/`, `5`, `9`, `3` and NumLock are free. BackSpace is deliberately not bound:
+on these pads it is a real editing key.
+
 ## Layout
 
 | path | what it is |
