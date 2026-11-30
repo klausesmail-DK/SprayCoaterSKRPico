@@ -30,6 +30,7 @@ from spray_stage.spray_gui import (
     estimate_seconds,
     expand_script,
     pad_blocked,
+    pad_inert,
     move_timeouts,
     format_duration,
     gradient_count,
@@ -1261,3 +1262,21 @@ def test_typing_into_a_field_is_not_a_jog():
         assert pad_blocked(cls), cls
     for cls in ("Canvas", "TFrame", "Treeview", "TButton", "Toplevel"):
         assert not pad_blocked(cls), cls
+
+
+def test_clicking_the_background_frees_the_pad_but_a_table_keeps_focus():
+    # The gesture that revives the pad. A Treeview is deliberately not inert:
+    # the line table has its own arrow keys, and a click that silently moved
+    # focus off the control being used would be its own surprise.
+    for cls in ("Canvas", "TFrame", "TLabel", "TLabelframe", "Toplevel"):
+        assert pad_inert(cls), cls
+    for cls in ("Treeview", "TButton", "Entry", "Text", "TCombobox"):
+        assert not pad_inert(cls), cls
+
+
+def test_nothing_is_both_typing_and_background():
+    # A widget that was both would be freed by a click and then swallow the
+    # next key anyway - the dead keypad all over again.
+    from spray_stage.spray_gui import PAD_INERT, PAD_TYPING
+
+    assert not set(PAD_TYPING) & set(PAD_INERT)

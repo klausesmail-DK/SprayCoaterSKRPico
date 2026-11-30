@@ -69,6 +69,12 @@ RUN and Ctrl RUN sit at opposite ends of the pad on purpose. Both start
 motion and both cost a slide, so the distance between the keys is what stops
 a wrong press — it does more than a confirmation dialog would.
 
+A text box swallows the pad: while the cursor is in one, every key goes into
+the text instead, which presents as a keypad that does nothing. **Esc frees
+it**, and so does clicking the window's own background. The pad says so in
+the log rather than staying silent, and the program starts with focus on the
+window so it works from the first press.
+
 Two things worth knowing. The keys reach the program only while its window
 has focus, so a press that lands in a browser goes to the browser; **STOP is
 on the pad as a convenience and is not a safety device** — that is a switch in

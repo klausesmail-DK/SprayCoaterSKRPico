@@ -109,7 +109,9 @@ PAD_KEYS: dict[str, str] = {
 }
 
 PAD_HELP = ("keypad:  Enter RUN  ·  * Ctrl RUN  ·  0 STOP  ·  7 HOME  ·  "
-            "arrows jog  ·  +/- step  ·  . cup")
+            "arrows jog  ·  +/- step  ·  . cup\n"
+            "         (a text box swallows the pad - Esc, or click the "
+            "window background, to free it)")
 
 # Which widgets swallow a pad key instead of acting on it. With NumLock on
 # the pad sends digits, so a 2 typed into Start X would otherwise land in the
@@ -118,9 +120,22 @@ PAD_HELP = ("keypad:  Enter RUN  ·  * Ctrl RUN  ·  0 STOP  ·  7 HOME  ·  "
 PAD_TYPING = ("Entry", "TEntry", "Text", "TCombobox", "Spinbox", "TSpinbox")
 
 
+# Widgets that are just surface: clicking one means "I am done typing", so
+# focus goes back to the window and the pad comes alive. A Treeview and a
+# Button are left alone - the table has its own arrow keys, and stealing
+# focus from a control the operator is using would be its own surprise.
+PAD_INERT = ("Canvas", "Frame", "TFrame", "Label", "TLabel",
+             "Labelframe", "TLabelframe", "Tk", "Toplevel")
+
+
 def pad_blocked(widget_class: str) -> bool:
     """Is focus somewhere that a pad key should be left alone in?"""
     return widget_class in PAD_TYPING
+
+
+def pad_inert(widget_class: str) -> bool:
+    """Is this widget mere background - so clicking it should free the pad?"""
+    return widget_class in PAD_INERT
 
 FEED_HOLD = 0x21  # '!'
 SOFT_RESET = 0x18  # Ctrl-X
@@ -874,6 +889,7 @@ class SprayApp(tk.Tk):
         # so the pad and the on-screen pad share one set of step sizes rather
         # than growing a second one that drifts out of step.
         self._pad_ring = 2
+        self._pad_nag = 0.0      # last time the pad said it was being ignored
         self.recipe_path: Path | None = None  # file behind Save (vs Save as…)
         self.scripts: dict[str, str] = {}  # named scripts saved with the recipe
         self.ctrl_lines: list[SprayLine] = []  # the control script, run by Ctrl RUN
@@ -890,6 +906,9 @@ class SprayApp(tk.Tk):
         self._fit_to_screen()
         self._load_settings()
         self._refresh_buttons()
+        # Start with the window itself holding focus, not whichever field Tk
+        # would otherwise land on, so the pad works from the first keypress.
+        self.focus_set()
         self._emit("log", PAD_HELP)
         self._pump_id: str | None = self.after(80, self._pump)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -913,9 +932,39 @@ class SprayApp(tk.Tk):
         with suppress(Exception):      # focus_get() raises if it has gone
             focus = self.focus_get()
         if focus is not None and pad_blocked(focus.winfo_class()):
+            # Say so, or the pad looks broken. Rate-limited, because with
+            # NumLock on every digit typed into a feed field lands here and
+            # a line each would bury the log it is written into.
+            now = time.monotonic()
+            if now - self._pad_nag > 3.0:
+                self._pad_nag = now
+                self._emit("log", "keypad ignored: the cursor is in a text "
+                                  "box — press Esc, or click the window "
+                                  "background, to free it")
             return None
         self._pad_do(action)
         return "break"
+
+    def _release_focus(self, event: tk.Event | None = None) -> None:
+        """Hand focus back to the window, so the keypad works again.
+
+        A pad key means nothing while a text field has focus, and the
+        operator has no reason to know that - it presents as a dead keypad.
+        Clicking somewhere inert is what anyone does on the way back to the
+        machine, so that is the gesture; Escape covers the times the pointer
+        is somewhere else entirely.
+        """
+        if event is not None:
+            with suppress(Exception):
+                if not pad_inert(event.widget.winfo_class()):
+                    return
+        was = None
+        with suppress(Exception):
+            w = self.focus_get()
+            was = w.winfo_class() if w is not None else None
+        self.focus_set()
+        if was is not None and pad_blocked(was):
+            self._emit("log", "keypad live again")
 
     def _pad_refusal(self, action: str) -> str | None:
         """Why this key will do nothing, in words, or None if it will work.
@@ -1079,6 +1128,8 @@ class SprayApp(tk.Tk):
         self.bind_all("<Control-s>", self._save)
         for key in PAD_KEYS:
             self.bind_all(f"<KeyPress-{key}>", self._on_pad_key)
+        self.bind_all("<Escape>", self._release_focus, add="+")
+        self.bind_all("<Button-1>", self._release_focus, add="+")
         self._body = body
 
         # Connection and Home are short and this app is tall, so they share a
