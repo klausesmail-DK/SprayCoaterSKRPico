@@ -1234,10 +1234,14 @@ def test_both_numlock_spellings_are_bound_and_agree():
         assert PAD_KEYS[on] == PAD_KEYS[off], (on, off)
 
 
-def test_the_two_run_keys_are_different_keys():
-    runs = [k for k, a in PAD_KEYS.items() if a in ("run", "ctrl_run")]
-    assert len(runs) == 2 and len(set(runs)) == 2
-    assert PAD_KEYS["KP_Enter"] == "run"
+def test_run_and_ctrl_run_are_never_the_same_key():
+    # RUN has more than one name because the platforms disagree about the
+    # numpad, but no key may mean both: they spray different patterns and a
+    # confusion between them costs a slide.
+    runs = {k for k, a in PAD_KEYS.items() if a == "run"}
+    ctrl = {k for k, a in PAD_KEYS.items() if a == "ctrl_run"}
+    assert runs and ctrl and not (runs & ctrl)
+    assert PAD_KEYS["KP_Divide"] == "run"
     assert PAD_KEYS["KP_Multiply"] == "ctrl_run"
 
 
@@ -1339,3 +1343,18 @@ def test_no_keycode_collides_with_the_main_keyboard():
 
     # The numpad block is 96-111; the main number row is 48-57.
     assert all(96 <= c <= 111 for c in PAD_KEYCODES), PAD_KEYCODES
+
+
+def test_slash_runs_and_the_main_keyboard_slash_does_not():
+    # / is the numpad key code 111; the main keyboard's / is 191.
+    assert pad_action("/", 111) == "run"
+    assert pad_action("/", 191) is None
+
+
+def test_a_release_is_slower_than_a_repeat_but_faster_than_a_hold():
+    # The deferred stop exists so an auto-repeat's release does not end a jog
+    # the operator is still holding; it must stay well under the hold
+    # threshold, or letting go would be read as holding on.
+    from spray_stage.spray_gui import KEY_RELEASE_MS, PAD_HOLD_MS
+
+    assert 0 < KEY_RELEASE_MS < PAD_HOLD_MS

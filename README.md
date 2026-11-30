@@ -57,13 +57,18 @@ than at the screen. Nothing to install: plug it in.
 
 | key | does |
 | --- | --- |
-| `Enter` | RUN |
+| `/` | RUN |
 | `*` | Ctrl RUN |
 | `0` | STOP |
 | `7` | HOME |
-| `8 2 4 6` | jog Y+ Y− X− X+ |
+| `8 2 4 6` | jog Y+ Y− X− X+ — tap for one step, hold to keep moving |
 | `+` `−` | bigger / smaller jog step |
 | `.` | go to cup |
+
+The arrows behave exactly like the on-screen jog pad: a tap is one step, and
+holding past a fifth of a second becomes a continuous move that stops when
+you let go. Letting go is not gated on anything — if the window loses focus
+mid-jog, the move is stopped rather than left running to the end of travel.
 
 RUN and Ctrl RUN sit at opposite ends of the pad on purpose. Both start
 motion and both cost a slide, so the distance between the keys is what stops

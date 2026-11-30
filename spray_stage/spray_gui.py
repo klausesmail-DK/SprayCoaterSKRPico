@@ -96,6 +96,7 @@ LINK_RETRY_S = 3.0
 # that stops a wrong press, and it does more than a dialog would.
 PAD_KEYS: dict[str, str] = {
     "KP_Enter": "run",
+    "KP_Divide": "run",
     "KP_Multiply": "ctrl_run",
     "KP_0": "stop", "KP_Insert": "stop",
     "KP_7": "home", "KP_Home": "home",
@@ -124,6 +125,7 @@ PAD_KEYCODES: dict[int, str] = {
     103: "home",        # 7
     104: "jog_Y+",      # 8
     106: "ctrl_run",    # *
+    111: "run",         # /  - Enter cannot be bound; see ENTER_KEYCODE
     107: "step_up",     # +
     109: "step_down",   # -
     110: "cup",         # .
@@ -133,6 +135,13 @@ PAD_KEYCODES: dict[int, str] = {
 # tells them apart only by a flag Tk does not pass on. Binding it would mean
 # Enter anywhere starts a spray run, so it is left alone and explained.
 ENTER_KEYCODE = 13
+
+# A key coming up stops a jog, but not instantly: X11 sends a release and a
+# press for every auto-repeat, and stopping on that would make a held key
+# stutter. Waiting a moment lets the matching press call the stop off.
+# Windows and macOS repeat without releasing, so there it only costs the
+# millimetre or so the head travels in that time.
+KEY_RELEASE_MS = 40
 
 
 def pad_action(keysym: str, keycode: int) -> str | None:
@@ -147,8 +156,8 @@ def pad_action(keysym: str, keycode: int) -> str | None:
     return action if action is not None else PAD_KEYCODES.get(keycode)
 
 
-PAD_HELP = ("keypad:  Enter RUN  ·  * Ctrl RUN  ·  0 STOP  ·  7 HOME  ·  "
-            "arrows jog  ·  +/- step  ·  . cup\n"
+PAD_HELP = ("keypad:  / RUN  ·  * Ctrl RUN  ·  0 STOP  ·  7 HOME  ·  "
+            "arrows jog, hold to keep moving  ·  +/- step  ·  . cup\n"
             "         needs NumLock ON, and focus out of a text box "
             "(Esc, or click the window background)")
 
@@ -942,6 +951,9 @@ class SprayApp(tk.Tk):
         self._pad_ring = 2
         self._pad_nag = 0.0      # last time the pad said it was being ignored
         self._keys_seen: set[str] = set()   # unbound keys already named once
+        self._key_jog: str | None = None    # direction key currently held
+        self._key_timer: str | None = None  # tap-or-hold timer
+        self._key_stop: str | None = None   # deferred release timer
         self.recipe_path: Path | None = None  # file behind Save (vs Save as…)
         self.scripts: dict[str, str] = {}  # named scripts saved with the recipe
         self.ctrl_lines: list[SprayLine] = []  # the control script, run by Ctrl RUN
@@ -997,7 +1009,10 @@ class SprayApp(tk.Tk):
                                   "box — press Esc, or click the window "
                                   "background, to free it")
             return None
-        self._pad_do(action)
+        if action.startswith("jog_"):
+            self._key_jog_press(action)
+        else:
+            self._pad_do(action)
         return "break"
 
     def _note_enter(self, keysym: str) -> None:
@@ -1122,13 +1137,93 @@ class SprayApp(tk.Tk):
             self._home()
         elif action == "cup":
             self._goto_cup()
-        elif action.startswith("jog_"):
-            vals = self._ring_values(self._pad_ring)
-            if vals is None:
-                return
-            speed, step = vals
-            self._jog(action[4], 1 if action[5] == "+" else -1,
-                      feed=speed, step=step)
+
+    def _key_jog_press(self, action: str) -> None:
+        """A direction key went down.
+
+        Mirrors the on-screen pad exactly: a tap is one step, holding past
+        PAD_HOLD_MS becomes a continuous jog that runs until the key comes
+        up. Keeping the two the same matters more than it looks - the
+        operator who has learned the wheel should not have to learn the pad
+        as a separate thing.
+
+        Auto-repeat arrives as further presses with no release between, so a
+        repeat of the key already held is ignored rather than treated as a
+        new press; otherwise a held key would restart its own timer forever
+        and never reach the continuous jog at all.
+        """
+        if self._key_stop is not None and self._key_jog == action:
+            # The release half of an auto-repeat pair. Call off the stop.
+            self.after_cancel(self._key_stop)
+            self._key_stop = None
+            return
+        if self._key_jog is not None:
+            return          # a repeat, or a second direction while one is held
+        why = self._pad_refusal(action)
+        if why is not None:
+            self._emit("log", f"! keypad: {action} ignored - {why}")
+            return
+        self._key_jog = action
+        self._key_timer = self.after(PAD_HOLD_MS, self._key_jog_hold)
+
+    def _key_jog_hold(self) -> None:
+        """The key is still down: turn the tap into a continuous jog."""
+        self._key_timer = None
+        action = self._key_jog
+        if action is None:
+            return
+        vals = self._ring_values(self._pad_ring)
+        if vals is None:
+            return
+        self._jog(action[4], 1 if action[5] == "+" else -1,
+                  feed=vals[0], continuous=True)
+
+    def _on_pad_key_release(self, event: tk.Event) -> None:
+        """A key came up.
+
+        Deliberately not gated on focus, unlike the press. Stopping has to
+        work whatever the window is doing - a jog that cannot be stopped
+        because focus moved is the one failure worth designing against.
+        """
+        action = pad_action(event.keysym, event.keycode)
+        if action is None or action != self._key_jog:
+            return
+        if self._key_stop is None:
+            self._key_stop = self.after(KEY_RELEASE_MS, self._key_jog_end)
+
+    def _key_jog_end(self) -> None:
+        self._key_stop = None
+        action, self._key_jog = self._key_jog, None
+        if self._key_timer is not None:
+            # Let go before the hold threshold, so it was a tap: one step.
+            self.after_cancel(self._key_timer)
+            self._key_timer = None
+            if action is not None:
+                vals = self._ring_values(self._pad_ring)
+                if vals is not None:
+                    self._jog(action[4], 1 if action[5] == "+" else -1,
+                              feed=vals[0], step=vals[1])
+        elif self._jogging:
+            self._jog_cancel(quiet=True)
+
+    def _stop_key_jog(self, _event: tk.Event | None = None) -> None:
+        """The window lost focus with a key down, so no release is coming.
+
+        Without this the head would run to the edge of travel because the
+        operator pressed alt-tab. The soft limits make that harmless rather
+        than catastrophic, but it is still motion nobody asked for.
+        """
+        if self._key_jog is None:
+            return
+        for timer in ("_key_timer", "_key_stop"):
+            tid = getattr(self, timer)
+            if tid is not None:
+                with suppress(Exception):
+                    self.after_cancel(tid)
+                setattr(self, timer, None)
+        self._key_jog = None
+        if self._jogging:
+            self._jog_cancel(quiet=True)
 
     def _pad_step(self, delta: int) -> None:
         """+ and - walk the keypad through the jog pad's own rings, so the
@@ -1242,6 +1337,8 @@ class SprayApp(tk.Tk):
             self.bind_all(f"<KeyPress-{key}>", self._on_numlock_off_key,
                           add="+")
         self.bind_all("<KeyPress>", self._on_pad_key, add="+")
+        self.bind_all("<KeyRelease>", self._on_pad_key_release, add="+")
+        self.bind("<FocusOut>", self._stop_key_jog, add="+")
         self.bind_all("<Escape>", self._release_focus, add="+")
         self.bind_all("<Button-1>", self._release_focus, add="+")
         self._body = body
@@ -1475,7 +1572,7 @@ class SprayApp(tk.Tk):
 
         btn_row = ttk.Frame(run)
         btn_row.pack(fill="x", padx=4, pady=(2, 4))
-        self.btn_run = ttk.Button(btn_row, text="RUN   [Enter]", command=self._run)
+        self.btn_run = ttk.Button(btn_row, text="RUN   [/]", command=self._run)
         self.btn_run.pack(side="left", padx=4)
         self.btn_stop = ttk.Button(btn_row, text="STOP   [0]", command=self._stop)
         self.btn_stop.pack(side="left", padx=4)
