@@ -78,6 +78,13 @@ _NOOP_WORDS = {"G17", "G21", "G40", "G49", "G54", "G80", "G90", "G94",
 # longer than any healthy write to a 115200 port needs.
 WRITE_TIMEOUT_S = 2.0
 
+# How sure we are that a port is the stage. PortInfo defaults to the last of
+# these, so they have to be defined before the class that uses one.
+RANK_VID = 0            # the USB vendor ID says Pico: certain
+RANK_NAME = 1           # the device name looks like a USB CDC port: likely
+RANK_TEXT = 2           # only the description suggests it: plausible
+RANK_UNIDENTIFIED = 9   # nothing says anything; offered only as a last resort
+
 JOG_CHUNK_MM = 1.0        # continuous-jog granularity; also the stop latency
 JOG_CHUNK_MIN = 0.2
 
@@ -99,6 +106,17 @@ class PicoError(Exception):
 class PortInfo:
     device: str
     description: str
+    rank: int = RANK_UNIDENTIFIED
+
+    @property
+    def is_board(self) -> bool:
+        """Does anything about this port actually say "stage"?
+
+        The difference between a candidate and a last resort. Without it the
+        catch-all makes "the board is not plugged in" look identical to
+        "pick one of these", and ./push.sh offers you the Bluetooth port.
+        """
+        return self.rank < RANK_UNIDENTIFIED
 
     def __str__(self) -> str:
         return f"{self.device}\t{self.description}".rstrip()
@@ -148,6 +166,10 @@ RP2040_VID = 0x2E8A
 
 _PORT_NAME_HINTS = ("usbmodem", "usbserial", "ttyacm", "ttyusb")
 _PORT_TEXT_HINTS = ("micropython", "pico", "board in fs mode", "usb serial device")
+# Fixtures that are always present and are never the stage. macOS lists both
+# whether or not anything is plugged in, so without this the catch-all hands
+# them back as candidates and the board being absent reads as a choice.
+_PORT_NEVER = ("bluetooth-incoming-port", "debug-console", "wlan-debug")
 
 
 def find_ports() -> list[PortInfo]:
@@ -166,12 +188,17 @@ def find_ports() -> list[PortInfo]:
         info = PortInfo(device=p.device, description=p.description or "")
         name = (p.device or "").lower()
         text = f"{p.description or ''} {getattr(p, 'manufacturer', None) or ''}".lower()
+        if any(k in name for k in _PORT_NEVER):
+            continue
         if getattr(p, "vid", None) == RP2040_VID:
-            ranked.append((0, info))
+            info.rank = RANK_VID
+            ranked.append((RANK_VID, info))
         elif any(k in name for k in _PORT_NAME_HINTS):
-            ranked.append((1, info))
+            info.rank = RANK_NAME
+            ranked.append((RANK_NAME, info))
         elif any(k in text for k in _PORT_TEXT_HINTS):
-            ranked.append((2, info))
+            info.rank = RANK_TEXT
+            ranked.append((RANK_TEXT, info))
         else:
             others.append(info)
     if not ranked:
@@ -407,7 +434,7 @@ class PicoController:
         # re-enumerates, and the handle still being held here keeps accepting
         # writes and never answers again. Both present as plain silence.
         try:
-            live = [p.device for p in find_ports()]
+            live = [p.device for p in find_ports() if p.is_board]
         except Exception:                         # noqa: BLE001 - diagnostic
             live = []
         where = ("the device is still enumerated, so the board is wedged"
@@ -558,7 +585,7 @@ class PicoController:
         self._pos = None                  # unknown either way from here on
         time.sleep(0.5)                   # let the node settle if it is returning
         try:
-            live = [p.device for p in find_ports()]
+            live = [p.device for p in find_ports() if p.is_board]
         except Exception:                 # noqa: BLE001 - diagnostic
             live = []
         if was not in live and len(live) == 1:

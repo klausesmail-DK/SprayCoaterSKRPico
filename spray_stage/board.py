@@ -51,13 +51,22 @@ def resolve_port(argv: list[str]) -> str:
     if argv:
         return argv[0]
     ports = find_ports()
-    if not ports:
-        raise SystemExit("no serial ports found - is the board plugged in?")
-    if len(ports) > 1:
-        lines = "\n".join(f"    {p.device}  {p.description}" for p in ports)
+    likely = [p for p in ports if p.is_board]
+    if not likely:
+        # Everything here is a last resort, which means nothing on this
+        # machine looks like the stage. Say that, rather than offering the
+        # list as a choice: the board not being plugged in is the common
+        # case, and it should not read as "pick one of these".
+        seen = ("\n".join(f"    {p.device}  {p.description}" for p in ports)
+                or "    (none)")
         raise SystemExit(
-            f"several ports to choose from - name the one you want:\n{lines}")
-    return ports[0].device
+            "no board found - is it plugged in and powered?\n"
+            f"ports on this machine, none of which looks like the stage:\n{seen}")
+    if len(likely) > 1:
+        lines = "\n".join(f"    {p.device}  {p.description}" for p in likely)
+        raise SystemExit(
+            f"several boards to choose from - name the one you want:\n{lines}")
+    return likely[0].device
 
 
 def mpr(port: str, *args: str, check: bool = True) -> int:

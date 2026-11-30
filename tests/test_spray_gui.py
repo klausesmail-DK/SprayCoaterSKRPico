@@ -1358,3 +1358,34 @@ def test_a_release_is_slower_than_a_repeat_but_faster_than_a_hold():
     from spray_stage.spray_gui import KEY_RELEASE_MS, PAD_HOLD_MS
 
     assert 0 < KEY_RELEASE_MS < PAD_HOLD_MS
+
+
+def test_the_macs_permanent_fixtures_are_never_offered(monkeypatch):
+    # Both exist on every Mac whether or not anything is plugged in. Handing
+    # them back made "the board is not connected" read as "pick one of
+    # these", and ./push.sh offered the Bluetooth port.
+    assert _ports(monkeypatch,
+                  _FakePort("/dev/cu.debug-console"),
+                  _FakePort("/dev/cu.Bluetooth-Incoming-Port")) == []
+
+
+def test_an_unidentified_port_is_offered_but_not_called_a_board(monkeypatch):
+    from spray_stage import pico_controller as pc
+
+    monkeypatch.setattr(pc.list_ports, "comports", lambda: [_FakePort("COM1")])
+    (only,) = pc.find_ports()
+    assert only.device == "COM1"    # still offered: a Windows CDC port can
+    assert not only.is_board        # carry no marks, and an empty chooser is
+                                    # a dead end - but nothing calls it the
+                                    # stage, so push.sh will not use it.
+
+
+def test_a_real_board_is_a_board(monkeypatch):
+    from spray_stage import pico_controller as pc
+
+    monkeypatch.setattr(pc.list_ports, "comports",
+                        lambda: [_FakePort("/dev/cu.Bluetooth-Incoming-Port"),
+                                 _FakePort("COM5", "USB Serial Device",
+                                           vid=pc.RP2040_VID)])
+    (only,) = pc.find_ports()
+    assert only.device == "COM5" and only.is_board
