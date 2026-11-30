@@ -102,6 +102,15 @@ on the pad as a convenience and is not a safety device** — that is a switch in
 the motor supply. And a key that would do nothing says why in the log, rather
 than leaving you pressing it harder.
 
+A card for the wall:
+
+    python packaging/make_keycard.py
+
+writes `docs/keycard.svg`, A5, which any browser will print. It is drawn
+from the key map itself rather than by hand, so it is wrong only if the
+program is — this map changed three times on the day it was written, and a
+card taped to a machine is the last thing anyone thinks to update.
+
 `/`, `5`, `9`, `3` and NumLock are free. BackSpace is deliberately not bound:
 on these pads it is a real editing key.
 
