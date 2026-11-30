@@ -1280,3 +1280,19 @@ def test_nothing_is_both_typing_and_background():
     from spray_stage.spray_gui import PAD_INERT, PAD_TYPING
 
     assert not set(PAD_TYPING) & set(PAD_INERT)
+
+
+def test_the_numlock_off_names_are_only_ever_hints():
+    # These are the names Windows sends when NumLock is off. Binding any of
+    # them to an action would hand the MAIN keyboard the machine - plain
+    # Enter would start a run from anywhere - so they must never appear as
+    # keys that do something.
+    from spray_stage.spray_gui import PAD_NUMLOCK_OFF
+
+    assert not set(PAD_NUMLOCK_OFF) & set(PAD_KEYS)
+    assert not any(k.startswith("KP_") for k in PAD_NUMLOCK_OFF)
+    assert "Return" not in PAD_KEYS
+    # Every direction the pad can send as navigation is covered, so a press
+    # with NumLock off is explained rather than silent.
+    for k in ("Up", "Down", "Left", "Right", "Home", "Insert", "Delete"):
+        assert k in PAD_NUMLOCK_OFF, k

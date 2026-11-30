@@ -69,6 +69,11 @@ RUN and Ctrl RUN sit at opposite ends of the pad on purpose. Both start
 motion and both cost a slide, so the distance between the keys is what stops
 a wrong press — it does more than a confirmation dialog would.
 
+**NumLock must be on.** With it off, Windows folds the numpad's arrows onto
+the same keys as the main keyboard's, Tk cannot tell them apart, and the pad
+does nothing — the program says so rather than staying quiet. The pad's LED
+shows the state.
+
 A text box swallows the pad: while the cursor is in one, every key goes into
 the text instead, which presents as a keypad that does nothing. **Esc frees
 it**, and so does clicking the window's own background. The pad says so in

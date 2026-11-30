@@ -110,8 +110,20 @@ PAD_KEYS: dict[str, str] = {
 
 PAD_HELP = ("keypad:  Enter RUN  ·  * Ctrl RUN  ·  0 STOP  ·  7 HOME  ·  "
             "arrows jog  ·  +/- step  ·  . cup\n"
-            "         (a text box swallows the pad - Esc, or click the "
-            "window background, to free it)")
+            "         needs NumLock ON, and focus out of a text box "
+            "(Esc, or click the window background)")
+
+# What those keys send with NumLock OFF. Windows folds the numpad's
+# navigation keys onto the same virtual keys as the dedicated arrow block, so
+# Tk cannot tell one from the other: the KP_ names above never arrive, the key
+# falls through to ordinary text navigation, and the pad looks dead. (On X11
+# they stay distinct, which is where that expectation came from.)
+#
+# Binding plain Up or Return to an action is not the way out - the main
+# keyboard would then jog the machine, and Enter anywhere would start a run.
+# So NumLock ON is the rule, and these exist only to say so.
+PAD_NUMLOCK_OFF = ("Up", "Down", "Left", "Right", "Home", "End",
+                   "Insert", "Delete", "Prior", "Next", "Begin", "Clear")
 
 # Which widgets swallow a pad key instead of acting on it. With NumLock on
 # the pad sends digits, so a 2 typed into Start X would otherwise land in the
@@ -945,6 +957,27 @@ class SprayApp(tk.Tk):
         self._pad_do(action)
         return "break"
 
+    def _on_numlock_off_key(self, event: tk.Event) -> None:
+        """Explain a pad press that NumLock turned into a cursor movement.
+
+        Only when focus is on the window itself. There the key does nothing
+        anyway, so the press was almost certainly the keypad. With focus in a
+        field or the line table the very same key is doing its real job, and
+        a hint would be noise. Never consumes the key.
+        """
+        focus = None
+        with suppress(Exception):
+            focus = self.focus_get()
+        cls = focus.winfo_class() if focus is not None else "Tk"
+        if not pad_inert(cls):
+            return
+        now = time.monotonic()
+        if now - self._pad_nag > 3.0:
+            self._pad_nag = now
+            self._emit("log", "keypad: that key needs NumLock ON — with it "
+                              "off Windows cannot tell the pad apart from "
+                              "the main keyboard")
+
     def _release_focus(self, event: tk.Event | None = None) -> None:
         """Hand focus back to the window, so the keypad works again.
 
@@ -1128,6 +1161,9 @@ class SprayApp(tk.Tk):
         self.bind_all("<Control-s>", self._save)
         for key in PAD_KEYS:
             self.bind_all(f"<KeyPress-{key}>", self._on_pad_key)
+        for key in PAD_NUMLOCK_OFF:
+            self.bind_all(f"<KeyPress-{key}>", self._on_numlock_off_key,
+                          add="+")
         self.bind_all("<Escape>", self._release_focus, add="+")
         self.bind_all("<Button-1>", self._release_focus, add="+")
         self._body = body
