@@ -108,6 +108,45 @@ PAD_KEYS: dict[str, str] = {
     "KP_Decimal": "cup", "KP_Delete": "cup",
 }
 
+# The same keys by number, for Windows. Tk there reports the numpad digits
+# by their character - '8', indistinguishable from the main keyboard's 8 -
+# but keeps the numpad's own virtual key code, which the main row never
+# sends: 96-110 against 48-57. So the pad is told apart by number where it
+# cannot be told apart by name, and the main keyboard is still never bound.
+#
+# These are the codes with NumLock ON. With it off the same keys send the
+# arrow block's codes instead, which is why NumLock remains the rule.
+PAD_KEYCODES: dict[int, str] = {
+    96: "stop",         # 0
+    98: "jog_Y-",       # 2
+    100: "jog_X-",      # 4
+    102: "jog_X+",      # 6
+    103: "home",        # 7
+    104: "jog_Y+",      # 8
+    106: "ctrl_run",    # *
+    107: "step_up",     # +
+    109: "step_down",   # -
+    110: "cup",         # .
+}
+
+# Numpad Enter shares this code with the main keyboard's Enter, and Windows
+# tells them apart only by a flag Tk does not pass on. Binding it would mean
+# Enter anywhere starts a spray run, so it is left alone and explained.
+ENTER_KEYCODE = 13
+
+
+def pad_action(keysym: str, keycode: int) -> str | None:
+    """What a keypress means to the pad, if anything.
+
+    Two lookups, because the platforms disagree. X11 and macOS give the
+    numpad its own keysyms; Windows gives it its own key codes. Name first,
+    number second, and the pad is recognised on both without the main
+    keyboard ever being bound on either.
+    """
+    action = PAD_KEYS.get(keysym)
+    return action if action is not None else PAD_KEYCODES.get(keycode)
+
+
 PAD_HELP = ("keypad:  Enter RUN  ·  * Ctrl RUN  ·  0 STOP  ·  7 HOME  ·  "
             "arrows jog  ·  +/- step  ·  . cup\n"
             "         needs NumLock ON, and focus out of a text box "
@@ -931,15 +970,18 @@ class SprayApp(tk.Tk):
     # ---------------------------------------------------------------- keypad
 
     def _on_pad_key(self, event: tk.Event) -> str | None:
-        """A key from the USB numpad.
+        """Every keypress, pad or not.
 
-        Bound with bind_all, so it arrives wherever focus happens to be -
-        hence the check. Returning "break" stops the key reaching anything
-        else, which matters on the rare press that lands while a field has
-        focus but is not itself a typing widget.
+        One handler rather than a binding per key, because on Windows the
+        pad has no keysym of its own to bind to - it is recognised by key
+        code instead, which only a handler that sees every press can do.
         """
-        action = PAD_KEYS.get(event.keysym)
+        action = pad_action(event.keysym, event.keycode)
         if action is None:
+            if event.keycode == ENTER_KEYCODE:
+                self._note_enter(event.keysym)
+            else:
+                self._report_unknown_key(event)
             return None
         focus = None
         with suppress(Exception):      # focus_get() raises if it has gone
@@ -958,13 +1000,22 @@ class SprayApp(tk.Tk):
         self._pad_do(action)
         return "break"
 
-    def _on_unknown_key(self, event: tk.Event) -> None:
+    def _note_enter(self, keysym: str) -> None:
+        """Why the pad's Enter does not start a run on this machine."""
+        if "enter" in self._keys_seen:
+            return
+        self._keys_seen.add("enter")
+        self._emit("log", f"keypad: Enter arrives as '{keysym}', which this "
+                          f"system also uses for the main keyboard's Enter — "
+                          f"so RUN is not bound to it, because Enter anywhere "
+                          f"would then start a run. Ask to move RUN to "
+                          f"another pad key.")
+
+    def _report_unknown_key(self, event: tk.Event) -> None:
         """Name a key that did nothing — once per key, in the log.
 
-        Tk runs only the most specific binding on a tag, so this sees only
-        keys that have no binding of their own. It is further limited to
-        focus being on the window background, where a keypress cannot be
-        typing and so almost certainly came from the keypad.
+        Limited to focus being on the window background, where a keypress
+        cannot be typing and so almost certainly came from the keypad.
 
         This exists because the keypad has now failed three times by staying
         silent while a key arrived under a name the map did not expect -
@@ -1187,14 +1238,10 @@ class SprayApp(tk.Tk):
         self.bind_all("<MouseWheel>", self._on_wheel)
         self.bind_all("<Command-s>", self._save)
         self.bind_all("<Control-s>", self._save)
-        for key in PAD_KEYS:
-            self.bind_all(f"<KeyPress-{key}>", self._on_pad_key)
         for key in PAD_NUMLOCK_OFF:
             self.bind_all(f"<KeyPress-{key}>", self._on_numlock_off_key,
                           add="+")
-        # Generic, so Tk reaches it only for keys with no binding of their
-        # own: the ones that would otherwise do nothing and say nothing.
-        self.bind_all("<KeyPress>", self._on_unknown_key, add="+")
+        self.bind_all("<KeyPress>", self._on_pad_key, add="+")
         self.bind_all("<Escape>", self._release_focus, add="+")
         self.bind_all("<Button-1>", self._release_focus, add="+")
         self._body = body

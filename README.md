@@ -69,6 +69,17 @@ RUN and Ctrl RUN sit at opposite ends of the pad on purpose. Both start
 motion and both cost a slide, so the distance between the keys is what stops
 a wrong press — it does more than a confirmation dialog would.
 
+On Windows the pad is recognised by key *code*, not key name: Tk there calls
+the numpad's 8 simply `8`, the same as the main keyboard's, but the code
+behind it (104 against 56) is the numpad's own and the main row never sends
+it. macOS and Linux name the keys properly and are matched by name. Either
+way the main keyboard is never bound.
+
+The one exception is **Enter**, which shares its code with the main
+keyboard's Enter. It is left unbound on systems that cannot tell them apart,
+because Enter anywhere would otherwise start a run; the program says so when
+you press it.
+
 **NumLock must be on.** With it off, Windows folds the numpad's arrows onto
 the same keys as the main keyboard's, Tk cannot tell them apart, and the pad
 does nothing — the program says so rather than staying quiet. The pad's LED

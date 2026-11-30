@@ -31,6 +31,7 @@ from spray_stage.spray_gui import (
     expand_script,
     pad_blocked,
     pad_inert,
+    pad_action,
     move_timeouts,
     format_duration,
     gradient_count,
@@ -1296,3 +1297,45 @@ def test_the_numlock_off_names_are_only_ever_hints():
     # with NumLock off is explained rather than silent.
     for k in ("Up", "Down", "Left", "Right", "Home", "Insert", "Delete"):
         assert k in PAD_NUMLOCK_OFF, k
+
+
+# --- Windows tells the numpad apart by key code, not by name ---------------
+
+
+def test_the_numpad_is_recognised_by_keycode_when_the_name_is_plain():
+    # What this machine actually sends: keysym '8' - identical to the main
+    # keyboard's 8 - with the numpad's own virtual key code 104.
+    assert pad_action("8", 104) == "jog_Y+"
+    assert pad_action("7", 103) == "home"
+    assert pad_action("0", 96) == "stop"
+
+
+def test_the_main_keyboard_number_row_stays_unbound():
+    # Same keysyms, the main row's key codes. If these ever resolved, typing
+    # a feed would drive the machine.
+    for keysym, code in (("8", 56), ("7", 55), ("0", 48),
+                         ("2", 50), ("4", 52), ("6", 54)):
+        assert pad_action(keysym, code) is None, (keysym, code)
+
+
+def test_the_keysym_route_still_works_where_the_platform_provides_it():
+    # macOS and X11 name the numpad properly; the code there is whatever the
+    # platform likes, so the name has to win on its own.
+    assert pad_action("KP_8", 0) == "jog_Y+"
+    assert pad_action("KP_Enter", 0) == "run"
+
+
+def test_enter_is_not_bound_by_keycode():
+    from spray_stage.spray_gui import ENTER_KEYCODE, PAD_KEYCODES
+
+    # Shared with the main keyboard's Enter, which Tk cannot distinguish
+    # here. Binding it would mean Enter anywhere starts a spray run.
+    assert ENTER_KEYCODE not in PAD_KEYCODES
+    assert pad_action("Return", ENTER_KEYCODE) is None
+
+
+def test_no_keycode_collides_with_the_main_keyboard():
+    from spray_stage.spray_gui import PAD_KEYCODES
+
+    # The numpad block is 96-111; the main number row is 48-57.
+    assert all(96 <= c <= 111 for c in PAD_KEYCODES), PAD_KEYCODES
