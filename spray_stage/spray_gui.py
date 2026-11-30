@@ -902,6 +902,7 @@ class SprayApp(tk.Tk):
         # than growing a second one that drifts out of step.
         self._pad_ring = 2
         self._pad_nag = 0.0      # last time the pad said it was being ignored
+        self._keys_seen: set[str] = set()   # unbound keys already named once
         self.recipe_path: Path | None = None  # file behind Save (vs Save as…)
         self.scripts: dict[str, str] = {}  # named scripts saved with the recipe
         self.ctrl_lines: list[SprayLine] = []  # the control script, run by Ctrl RUN
@@ -956,6 +957,33 @@ class SprayApp(tk.Tk):
             return None
         self._pad_do(action)
         return "break"
+
+    def _on_unknown_key(self, event: tk.Event) -> None:
+        """Name a key that did nothing — once per key, in the log.
+
+        Tk runs only the most specific binding on a tag, so this sees only
+        keys that have no binding of their own. It is further limited to
+        focus being on the window background, where a keypress cannot be
+        typing and so almost certainly came from the keypad.
+
+        This exists because the keypad has now failed three times by staying
+        silent while a key arrived under a name the map did not expect -
+        Windows and X11 disagree about the numpad, and guessing from a
+        distance cost three rounds. A keysym in the log ends that argument.
+        """
+        if not event.keysym or event.keysym == "??":
+            return
+        focus = None
+        with suppress(Exception):
+            focus = self.focus_get()
+        cls = focus.winfo_class() if focus is not None else "Tk"
+        if not pad_inert(cls):
+            return
+        if event.keysym in self._keys_seen:
+            return
+        self._keys_seen.add(event.keysym)
+        self._emit("log", f"key '{event.keysym}' (code {event.keycode}) "
+                          f"is not bound to anything")
 
     def _on_numlock_off_key(self, event: tk.Event) -> None:
         """Explain a pad press that NumLock turned into a cursor movement.
@@ -1164,6 +1192,9 @@ class SprayApp(tk.Tk):
         for key in PAD_NUMLOCK_OFF:
             self.bind_all(f"<KeyPress-{key}>", self._on_numlock_off_key,
                           add="+")
+        # Generic, so Tk reaches it only for keys with no binding of their
+        # own: the ones that would otherwise do nothing and say nothing.
+        self.bind_all("<KeyPress>", self._on_unknown_key, add="+")
         self.bind_all("<Escape>", self._release_focus, add="+")
         self.bind_all("<Button-1>", self._release_focus, add="+")
         self._body = body
